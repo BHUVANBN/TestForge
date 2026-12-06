@@ -198,7 +198,7 @@ export function startWebhookWorker(connect: (name: string) => Redis = createRedi
         log.warn('Webhook delivery failed', {
           event: job.data.event,
           host: safeHost(job.data.url),
-          attempt: job.attemptsMade,
+          attempt: job.attemptsMade + 1,
           error: message,
         });
         throw err instanceof PermanentError ? new UnrecoverableError(message) : err;

@@ -26,14 +26,13 @@ function fakeQueue(jobs: ReturnType<typeof fakeJob>[]) {
     pause: jest.fn(),
     resume: jest.fn(),
     close: jest.fn(),
-    client: Promise.resolve({ ping: async () => 'PONG' }),
   };
 }
 
 describe('QueueManager', () => {
   it('enqueues with the job id, attempts and exponential backoff', async () => {
     const q = fakeQueue([]);
-    await new QueueManager(q as any).add('job-1', 3);
+    await new QueueManager(q as any, { ping: async () => 'PONG' }).add('job-1', 3);
     expect(q.add).toHaveBeenCalledWith(
       'execute-test',
       { jobId: 'job-1' },
@@ -46,7 +45,7 @@ describe('QueueManager', () => {
     const delayed = fakeJob('d', 'delayed');
     const active = fakeJob('a', 'active');
     const racing = fakeJob('r', 'waiting', true);
-    const mgr = new QueueManager(fakeQueue([waiting, delayed, active, racing]) as any);
+    const mgr = new QueueManager(fakeQueue([waiting, delayed, active, racing]) as any, { ping: async () => 'PONG' });
     expect(await mgr.removeIfPending('w')).toBe(true);
     expect(await mgr.removeIfPending('d')).toBe(true);
     expect(await mgr.removeIfPending('a')).toBe(false);
@@ -56,14 +55,14 @@ describe('QueueManager', () => {
   });
 
   it('reports stats including the paused flag', async () => {
-    const mgr = new QueueManager(fakeQueue([]) as any);
+    const mgr = new QueueManager(fakeQueue([]) as any, { ping: async () => 'PONG' });
     expect(await mgr.getStats()).toEqual({ waiting: 2, active: 1, completed: 3, failed: 4, delayed: 5, paused: true });
     expect(await mgr.ping()).toBe(true);
   });
 
   it('clears pending jobs and returns their ids', async () => {
     const q = fakeQueue([fakeJob('a', 'waiting'), fakeJob('b', 'waiting', true)]);
-    const removed = await new QueueManager(q as any).removePending();
+    const removed = await new QueueManager(q as any, { ping: async () => 'PONG' }).removePending();
     expect(removed).toEqual(['a']);
     expect(q.clean).toHaveBeenCalledTimes(2);
   });

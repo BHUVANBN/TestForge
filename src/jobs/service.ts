@@ -1,5 +1,5 @@
 import Joi from 'joi';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'crypto';
 import config from '../config';
 import QueueManager from '../queue/manager';
 import { createLogger } from '../utils/logger';

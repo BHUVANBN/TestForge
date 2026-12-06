@@ -1,5 +1,6 @@
 import { Job, Queue } from 'bullmq';
 import config from '../config';
+import type Redis from 'ioredis';
 import { createRedis } from './redis';
 import { QueuePayload, QueueStats } from '../utils/types';
 
@@ -7,12 +8,16 @@ import { QueuePayload, QueueStats } from '../utils/types';
 export class QueueManager {
   private static instance: QueueManager | null = null;
   private readonly queue: Queue<QueuePayload>;
+  /** The queue's own connection, kept for health checks. */
+  private readonly redis: Pick<Redis, 'ping'>;
 
-  constructor(queue?: Queue<QueuePayload>) {
+  constructor(queue?: Queue<QueuePayload>, redis?: Pick<Redis, 'ping'>) {
+    const connection = redis ?? createRedis('queue');
+    this.redis = connection;
     this.queue =
       queue ??
       new Queue<QueuePayload>(config.queue.name, {
-        connection: createRedis('queue'),
+        connection: connection as Redis,
         defaultJobOptions: {
           // Durable history lives in JobStore; BullMQ only needs short retention.
           removeOnComplete: { age: 3600, count: 1000 },
@@ -114,8 +119,7 @@ export class QueueManager {
 
   async ping(): Promise<boolean> {
     try {
-      const client = await this.queue.client;
-      return (await client.ping()) === 'PONG';
+      return (await this.redis.ping()) === 'PONG';
     } catch {
       return false;
     }

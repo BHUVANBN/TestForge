@@ -41,7 +41,8 @@ function manager(
   });
 }
 
-const bullJob = (jobId: string, attemptsMade = 1, attempts = 1) =>
+// attemptsMade follows BullMQ 5+ semantics: the number of attempts that already failed.
+const bullJob = (jobId: string, attemptsMade = 0, attempts = 1) =>
   ({ data: { jobId }, attemptsMade, opts: { attempts } }) as any;
 
 describe('WorkerManager.processJob', () => {
@@ -125,16 +126,23 @@ describe('WorkerManager.processJob', () => {
   it('marks retrying and throws so BullMQ retries', async () => {
     const rec = makeRecord({ maxAttempts: 3 });
     await store.create(rec);
-    await expect(manager({ outcome: 'failed', exitCode: 1, error: 'exit 1' }).processJob(bullJob(rec.id, 1, 3))).rejects.toThrow(
+    await expect(manager({ outcome: 'failed', exitCode: 1, error: 'exit 1' }).processJob(bullJob(rec.id, 0, 3))).rejects.toThrow(
       'exit 1'
     );
     expect(await store.get(rec.id)).toMatchObject({ status: 'retrying', attempt: 1, exitCode: 1 });
   });
 
+  it('numbers later attempts from the failures so far and keeps retrying until the last', async () => {
+    const rec = makeRecord({ maxAttempts: 3 });
+    await store.create(rec);
+    await expect(manager({ outcome: 'failed', exitCode: 1, error: 'exit 1' }).processJob(bullJob(rec.id, 1, 3))).rejects.toThrow();
+    expect(await store.get(rec.id)).toMatchObject({ status: 'retrying', attempt: 2 });
+  });
+
   it('marks the final failed attempt as failed', async () => {
     const rec = makeRecord({ maxAttempts: 3 });
     await store.create(rec);
-    await expect(manager({ outcome: 'failed', exitCode: 1, error: 'exit 1' }).processJob(bullJob(rec.id, 3, 3))).rejects.toThrow();
+    await expect(manager({ outcome: 'failed', exitCode: 1, error: 'exit 1' }).processJob(bullJob(rec.id, 2, 3))).rejects.toThrow();
     expect(await store.get(rec.id)).toMatchObject({ status: 'failed', attempt: 3 });
   });
 
