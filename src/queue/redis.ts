@@ -82,13 +82,27 @@ export async function redisHealthy(): Promise<boolean> {
 }
 
 export async function closeAllRedis(): Promise<void> {
-  await Promise.all(
-    [...connections].map((c) =>
-      c.quit().catch(() => {
-        c.disconnect();
-      })
-    )
-  );
+  await Promise.all([...connections].map(closeClient));
   connections.clear();
   shared = null;
+}
+
+/**
+ * QUIT resolves as soon as Redis acknowledges it, before the socket has
+ * closed. Wait for the connection to actually end (up to 2s, then drop it),
+ * so a shutdown leaves nothing open behind it.
+ */
+async function closeClient(c: Redis): Promise<void> {
+  if (c.status === 'end') return;
+  const ended = new Promise<void>((resolve) => c.once('end', () => resolve()));
+  // QUIT fails if another owner (e.g. BullMQ) closed the connection meanwhile.
+  // Only force a disconnect if it hasn't ended: on an ended connection
+  // ioredis's disconnect() leaves a 2s timer behind that delays process exit.
+  await c.quit().catch(() => {
+    if ((c.status as string) !== 'end') c.disconnect();
+  });
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([ended, new Promise<void>((r) => (timer = setTimeout(r, 2000)))]);
+  clearTimeout(timer);
+  if ((c.status as string) !== 'end') c.disconnect();
 }

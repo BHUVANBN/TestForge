@@ -185,10 +185,17 @@ describeIf('integration (real Redis + BullMQ)', () => {
     expect((await request(app).get('/api/v1/queue/stats').set(key)).body.data.queue.waiting).toBe(3);
     await QueueManager.getInstance().resume();
     for (const id of [low, normal, high]) order.push(id);
-    const started = await Promise.all(order.map((id) => waitFor(id, ['completed'])));
-    const byStart = [...started].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)).map((j) => j.jobId);
-    expect(byStart[0]).toBe(high);
-    expect(byStart[byStart.length - 1]).toBe(low);
+    await Promise.all(order.map((id) => waitFor(id, ['completed'])));
+    // With WORKER_CONCURRENCY=2, high and normal run side by side, so the
+    // startedAt our worker records can race. BullMQ hands jobs out one at a
+    // time in priority order and stamps processedOn when it does: compare that.
+    const [h, n, l] = await Promise.all(
+      [high, normal, low].map(async (id) => (await QueueManager.getInstance().getJob(id))!.processedOn!)
+    );
+    expect(h).toBeLessThanOrEqual(n);
+    expect(n).toBeLessThanOrEqual(l);
+    // low only gets a slot once one of the first two has finished.
+    expect(h).toBeLessThan(l);
   });
 
   it('runs a matrix batch to completion', async () => {
