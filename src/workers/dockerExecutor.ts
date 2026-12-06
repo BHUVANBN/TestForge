@@ -223,7 +223,7 @@ export class DockerExecutor implements Executor {
         artifacts = await this.collectArtifacts(container);
         await container.kill().catch(() => undefined);
       } else {
-        await Promise.race([streamEnded, delay(1000)]);
+        await withTimeout(streamEnded, 1000, () => undefined);
         stdout.flush();
       }
       output.finish();
@@ -265,10 +265,9 @@ export class DockerExecutor implements Executor {
       stream.on('error', (e: Error) => tarOut.destroy(e));
       // tar adds 512-byte headers + padding per file.
       const capped = readStreamCapped(tarOut, limits.maxBytes + (limits.maxFiles + 2) * 1536);
-      const timeout = delay(30_000).then(() => {
+      const { data, truncated } = await withTimeout(capped, 30_000, () => {
         throw new Error('timed out reading artifacts');
       });
-      const { data, truncated } = await Promise.race([capped, timeout]);
       (stream as any).destroy?.();
       const res = extractTar(data, limits, './');
       return { artifacts: res.artifacts, truncated: res.truncated || truncated };
@@ -331,7 +330,24 @@ export class DockerExecutor implements Executor {
   }
 }
 
-const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/**
+ * Settle with `promise`, or with `onTimeout()` after `ms`. Unlike racing a
+ * bare delay, the timer is cleared as soon as either side wins, so no stray
+ * timers keep the process alive (e.g. during worker shutdown).
+ */
+function withTimeout<T, U>(promise: Promise<T>, ms: number, onTimeout: () => U): Promise<T | U> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<U>((resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        resolve(onTimeout());
+      } catch (err) {
+        reject(err);
+      }
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 const newMarker = () => `__TESTFORGE_DONE_${randomBytes(12).toString('hex')}__`;
 const pulling = new Map<string, Promise<void>>();
 

@@ -67,6 +67,7 @@ export class WorkerManager {
   private historyWorker: Worker<any> | null = null;
   private purgeTimer: NodeJS.Timeout | null = null;
   private reconcileTimer: NodeJS.Timeout | null = null;
+  private reconcileKickoff: NodeJS.Timeout | null = null;
   private readonly artifacts: ArtifactRepository;
   private subscriber: Redis | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -137,8 +138,13 @@ export class WorkerManager {
     await this.heartbeat();
     this.heartbeatTimer = setInterval(() => void this.heartbeat(), config.workers.heartbeatIntervalMs);
     if (this.opts.startWorker !== false) {
-      const reconcile = () => void this.reconcile().catch((err) => log.warn('Reconcile failed', { error: err.message }));
-      setTimeout(reconcile, 15_000).unref();
+      const reconcile = () => {
+        // Never touch Redis once shutdown has begun: it may already be closed.
+        if (this.closing) return;
+        void this.reconcile().catch((err) => log.warn('Reconcile failed', { error: err.message }));
+      };
+      this.reconcileKickoff = setTimeout(reconcile, 15_000);
+      this.reconcileKickoff.unref();
       this.reconcileTimer = setInterval(reconcile, RECONCILE_INTERVAL_MS);
       this.reconcileTimer.unref();
     }
@@ -162,7 +168,7 @@ export class WorkerManager {
       // Unexpected infrastructure error (Redis, storage…) after the job started:
       // record it so the job never stays "running" forever, then let BullMQ retry.
       const maxAttempts = job.opts.attempts ?? 1;
-      const attempt = Math.min(Math.max(1, job.attemptsMade), maxAttempts);
+      const attempt = attemptNumber(job, maxAttempts);
       const error = `Internal error: ${err instanceof Error ? err.message : String(err)}`;
       log.error('Job attempt failed unexpectedly', { jobId: job.data.jobId, attempt, error });
       try {
@@ -185,11 +191,8 @@ export class WorkerManager {
       throw new UnrecoverableError('Cancelled by user');
     }
 
-    // BullMQ increments attemptsMade when the job becomes active, so it is the
-    // 1-based number of the attempt now running (and matches its retry rule).
-    // A re-run after a worker shutdown also counts, so clamp for display.
     const maxAttempts = job.opts.attempts ?? record.maxAttempts ?? 1;
-    const attempt = Math.min(Math.max(1, job.attemptsMade), maxAttempts);
+    const attempt = attemptNumber(job, maxAttempts);
     const startedAt = new Date().toISOString();
     await this.store.update(jobId, {
       status: 'running',
@@ -381,7 +384,11 @@ export class WorkerManager {
     if (this.closing) return;
     this.closing = true;
     log.info('Worker shutting down', { activeJobs: this.active.size });
+    // Stop all background timers first so none of them fires mid-shutdown.
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.reconcileKickoff) clearTimeout(this.reconcileKickoff);
+    if (this.reconcileTimer) clearInterval(this.reconcileTimer);
+    if (this.purgeTimer) clearInterval(this.purgeTimer);
 
     if (this.worker) {
       let timer: NodeJS.Timeout | undefined;
@@ -404,8 +411,6 @@ export class WorkerManager {
 
     await this.webhookWorker?.close().catch(() => undefined);
     await this.historyWorker?.close().catch(() => undefined);
-    if (this.purgeTimer) clearInterval(this.purgeTimer);
-    if (this.reconcileTimer) clearInterval(this.reconcileTimer);
     await getRedis().del(redisKey('worker', this.id)).catch(() => undefined);
     await this.subscriber?.quit().catch(() => undefined);
     log.info('Worker stopped');
@@ -429,3 +434,13 @@ export async function listWorkers(client: Redis = getRedis()): Promise<WorkerHea
 }
 
 export default WorkerManager;
+
+/**
+ * 1-based number of the attempt now running. Since BullMQ 5, attemptsMade
+ * counts failed attempts only (it is incremented when an attempt fails), so
+ * the running attempt is attemptsMade + 1; this also matches BullMQ's retry
+ * rule (retry while attemptsMade < attempts). Clamped for display.
+ */
+export function attemptNumber(job: Pick<Job, 'attemptsMade'>, maxAttempts: number): number {
+  return Math.min(Math.max(1, job.attemptsMade + 1), Math.max(1, maxAttempts));
+}
