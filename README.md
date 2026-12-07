@@ -23,6 +23,14 @@ container on a pool of workers, streams the output live and keeps the result.
   search, success-rate and duration trends, and a most-failing-tests view.
   Artifacts can live in S3-compatible storage.
 
+## Demo
+
+[![TestForge demo: submitting jobs from the dashboard, live output, the sandbox, retries, batches and history](docs/demo.gif)](docs/demo.mp4)
+
+A narrated 3-minute walkthrough covers what TestForge is, how the pieces fit together, and the
+dashboard and `forge` CLI running against a real stack. The preview above runs at 2.5×
+speed. Click it, or open [`docs/demo.mp4`](docs/demo.mp4), for the full 1080p video.
+
 ---
 
 ## Architecture
