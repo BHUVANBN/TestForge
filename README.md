@@ -1,6 +1,5 @@
 
 
-https://github.com/user-attachments/assets/6ee4d445-0b1c-4a78-9bf4-2b38ac023a65
 
 # TestForge
 
@@ -28,6 +27,7 @@ container on a pool of workers, streams the output live and keeps the result.
   Artifacts can live in S3-compatible storage.
 
 ## Demo
+https://github.com/user-attachments/assets/6ee4d445-0b1c-4a78-9bf4-2b38ac023a65
 
 [![TestForge demo: submitting jobs from the dashboard, live output, the sandbox, retries, batches and history](docs/demo.gif)](docs/demo.mp4)
 
